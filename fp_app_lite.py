@@ -214,16 +214,16 @@ else:
 
 col1, col2 = st.columns(2)
 
-# 左：完全版コード (note)
+# 左：シミュレータ完全版 (note)
 with col1:
-    st.markdown("**👇 ライフプラン・シミュレータ完全版")
-    st.caption("詳細設定・CSV保存可能なPythonコード")
+    st.markdown("👇 シミュレータ完全版")
+    st.caption("詳細設定が可能なシミュレータ")
     st.link_button("👉 note記事へ移動", "https://note.com/gainos2015/n/n158186214bdf")
 
-# 右：Excel版・ショップ (BASE)
+# 右：Excel版ツールショップ (BASE)
 with col2:
-    st.markdown("👇 Excel版シミュレータ")
-    st.caption("詳細なExcel版ライフプランも販売中。Excel家計簿も販売中。")
+    st.markdown("👇 Excel版ツール")
+    st.caption("詳細なExcel版ライフプランはこちらから。家計簿も販売中。")
     st.link_button("👉 公式ショップへ移動", "https://sou437572.owndshop.com/")
 
 st.caption("© 2026 GAINOS/KANGI ADVISERS Life Plan Simulator Lite")
