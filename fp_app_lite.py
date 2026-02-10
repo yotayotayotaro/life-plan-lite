@@ -1,291 +1,229 @@
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
-import numpy as np
 
 # ---------------------------------------------------------
-# アプリ設定
+# アプリ設定 & スマホ用CSSハック
 # ---------------------------------------------------------
-st.set_page_config(page_title="ライフプラン・シミュレーター (Pro)", layout="wide")
+st.set_page_config(page_title="将来の家計診断 (Lite)", layout="centered")
 
-st.title('💰 人生設計シミュレーター (Pro / インフレ対応版)')
+# サイドバーのボタンを大きく、赤くするCSS
 st.markdown("""
-物価上昇（インフレ）や金利変動を詳細に設定し、将来の「実質的な資産価値」をシミュレーションします。
+    <style>
+    [data-testid="stSidebarCollapsedControl"] {
+        background-color: #FF4B4B;
+        color: white;
+        border-radius: 10px;
+        width: 50px;
+        height: 50px;
+        top: 10px;
+        left: 10px;
+        z-index: 99999;
+    }
+    [data-testid="stSidebarCollapsedControl"] svg {
+        width: 30px !important;
+        height: 30px !important;
+    }
+    </style>
+""", unsafe_allow_html=True)
+
+st.title('💰 将来の家計診断 (インフレ体験版)')
+
+# スマホユーザー向けの案内
+st.info("👈 **左上の赤いボタン** を押すと、年齢や年収を入力できます。")
+
+st.markdown("""
+現在の収支から、将来の資産推移をシミュレーションします。
+**「物価上昇（インフレ）」の影響**も簡易的にチェックできます。
 """)
 
 # ---------------------------------------------------------
-# サイドバー：詳細設定
+# サイドバー：入力
 # ---------------------------------------------------------
-st.sidebar.header("⚙️ シナリオ設定")
+st.sidebar.header("📝 データ入力")
 
-# 1. 経済・市況 (Pro限定機能)
-with st.sidebar.expander("📈 経済・インフレ設定", expanded=True):
-    inflation_rate = st.sidebar.slider("物価上昇率 (年/%)", 0.0, 5.0, 2.0, 0.1, help="生活費や車の価格が毎年この率で上昇します") / 100
-    income_growth = st.sidebar.slider("給与上昇率 (年/%)", -1.0, 5.0, 1.0, 0.1, help="現役時代の手取り収入の伸び率") / 100
-    asset_yield = st.sidebar.slider("資産運用利回り (年/%)", 0.0, 10.0, 4.0, 0.1, help="投資信託などの期待リターン") / 100
+# 1. インフレ設定
+st.sidebar.subheader("1. 経済状況")
+use_inflation = st.sidebar.checkbox("インフレ(年2%上昇)を考慮する", value=False)
+if use_inflation:
+    st.sidebar.caption("※Lite版では年2%固定で計算します。詳細設定は完全版で可能です。")
 
-# 2. 基本プロフィール
-with st.sidebar.expander("👤 基本情報", expanded=True):
-    current_age = st.number_input("現在の年齢", 20, 70, 35)
-    retire_age = st.number_input("引退年齢", 50, 80, 65)
-    life_expectancy = st.number_input("想定寿命", 70, 100, 95)
-    current_asset = st.number_input("現在の貯蓄額 (万円)", 0, 50000, 500, step=50)
+# 2. 基本情報
+st.sidebar.subheader("2. 基本情報")
+current_age = st.sidebar.number_input("現在の年齢", 20, 80, 35)
+retire_age = st.sidebar.number_input("引退年齢", 50, 90, 65)
+life_expectancy = st.sidebar.number_input("想定寿命", 70, 100, 95)
+current_asset = st.sidebar.number_input("現在の貯蓄額 (万円)", 0, 50000, 300, step=50)
 
-# 3. 収支 (現在価値で入力)
-with st.sidebar.expander("💴 収入・支出 (現在の価値で入力)", expanded=False):
-    st.caption("※将来分はインフレ率に応じて自動計算されます。")
-    
-    st.markdown("**現役時代**")
-    monthly_income_work = st.number_input("月手取り給与 (万円)", 10, 300, 35)
-    bonus_yearly = st.number_input("年間ボーナス手取り (万円)", 0, 2000, 100)
-    monthly_expense_work = st.number_input("月基本生活費 (住居費除) (万円)", 5, 300, 18, help="家賃・ローン以外の生活費")
-    yearly_expense_special = st.number_input("年間特別費 (旅行等) (万円)", 0, 500, 40)
-    
-    st.markdown("**老後**")
-    monthly_pension = st.number_input("老後の月年金収入 (万円)", 0, 300, 16)
-    monthly_expense_retire = st.number_input("老後の月基本生活費 (住居費除) (万円)", 5, 300, 15)
+# 3. 収支
+st.sidebar.subheader("3. 収入と支出")
+monthly_income = st.sidebar.number_input("世帯の手取り月収 (万円)", 15, 200, 35)
+bonus_yearly = st.sidebar.number_input("年間ボーナス手取り (万円)", 0, 500, 80)
+monthly_expense = st.sidebar.number_input("月の生活費 (住居費込) (万円)", 10, 200, 20, help="現在の家賃などを含めた総額")
+yearly_special_expense = st.sidebar.number_input("年間特別費 (旅行等) (万円)", 0, 500, 30)
 
-# 4. 住宅プラン
-with st.sidebar.expander("🏠 住居費プラン", expanded=False):
-    housing_type = st.radio("住まいの予定", ["住宅を購入する", "賃貸に住み続ける"])
-    
-    buy_house = False
-    if housing_type == "住宅を購入する":
-        buy_house = True
-        house_price = st.number_input("物件価格 (万円)", 1000, 30000, 4500, step=100)
-        down_payment = st.number_input("頭金 (万円)", 0, house_price, 500, step=50)
-        loan_years = st.number_input("ローン期間 (年)", 1, 35, 35)
-        interest_rate = st.number_input("住宅ローン金利 (%)", 0.1, 5.0, 1.5, step=0.1) / 100
-        monthly_maintenance = st.number_input("購入後の月維持費 (万円)", 0, 20, 3, step=1, help="修繕積立金や固定資産税の月割り")
+# 4. 老後
+st.sidebar.subheader("4. 老後")
+pension_monthly = st.sidebar.number_input("老後の年金見込み (月額/万円)", 0, 50, 15)
+retire_expense_monthly = st.sidebar.number_input("老後の生活費 (月額/万円)", 5, 100, 18)
+
+# 5. 大きな買い物
+st.sidebar.subheader("5. 大きな買い物 (住宅など)")
+event_name = st.sidebar.text_input("出費の内容", "マイホーム購入")
+event_cost = st.sidebar.number_input("価格 (万円)", 0, 20000, 0, step=100)
+
+default_event_age = max(40, current_age) 
+event_age = st.sidebar.number_input(
+    "購入する年齢", 
+    min_value=current_age, 
+    max_value=90, 
+    value=default_event_age
+)
+
+use_loan = False
+loan_payment_yearly = 0
+loan_years = 0
+
+if event_cost > 0:
+    use_loan = st.sidebar.checkbox("ローンを利用する", value=True)
+    if use_loan:
+        down_payment = st.sidebar.number_input("頭金 (万円)", 0, event_cost, 0, step=50)
+        loan_years = st.sidebar.number_input("返済期間 (年)", 1, 35, 35)
+        interest_rate = st.sidebar.number_input("金利 (%)", 0.1, 5.0, 1.5, step=0.1) / 100
+        
+        principal = (event_cost - down_payment) * 10000
+        if interest_rate > 0:
+            loan_payment_yearly = principal * interest_rate * (1 + interest_rate)**loan_years / ((1 + interest_rate)**loan_years - 1)
+        else:
+            loan_payment_yearly = principal / loan_years
     else:
-        current_rent = st.number_input("現在の家賃 (万円)", 0, 100, 12, step=1)
-
-# 5. 車両プラン
-with st.sidebar.expander("🚗 車両プラン", expanded=False):
-    buy_car = st.checkbox("車を買い替える", value=True)
-    if buy_car:
-        car_price = st.number_input("現在の車の価格 (万円)", 50, 1500, 350, step=10)
-        car_interval = st.number_input("買い替えサイクル (年)", 3, 20, 8)
-        car_end_age = st.number_input("車を手放す年齢", 60, 90, 75)
-    else:
-        car_price = 0
-        car_interval = 100
-        car_end_age = 0
+        down_payment = event_cost 
 
 # ---------------------------------------------------------
-# ロジック計算
+# 計算ロジック
 # ---------------------------------------------------------
-def calculate_loan_payment(principal, rate, years):
-    if principal <= 0 or years <= 0: return 0
-    if rate == 0:
-        return principal / years * 10000 / 12
-    else:
-        r = rate / 12
-        n = years * 12
-        return principal * 10000 * r * (1 + r)**n / ((1 + r)**n - 1)
-
-def run_simulation():
+def run_lite_simulation():
     ages = []
-    assets_nominal = [] # 名目（額面）
-    assets_real = []    # 実質（購買力）
-    incomes = []
-    expenses = []
-    events = []
+    assets = []
+    money = current_asset * 10000
     
-    current_money = current_asset * 10000
-    current_annual_income = (monthly_income_work * 12 + bonus_yearly) * 10000
+    yearly_in_work_base = (monthly_income * 12 + bonus_yearly) * 10000
+    yearly_out_work_base = (monthly_expense * 12 + yearly_special_expense) * 10000
+    yearly_in_retire_base = (pension_monthly * 12) * 10000
+    yearly_out_retire_base = (retire_expense_monthly * 12) * 10000
     
-    # ローン計算 (固定金利仮定)
-    loan_payment_monthly = 0
-    loan_end_age = 0
-    if buy_house:
-        loan_end_age = current_age + loan_years
-        loan_principal = house_price - down_payment
-        if loan_principal > 0:
-            loan_payment_monthly = calculate_loan_payment(loan_principal, interest_rate, loan_years)
-            current_money -= down_payment * 10000
-
+    loan_end_age = event_age + loan_years if use_loan else event_age
+    inflation_rate = 0.02 if use_inflation else 0.0
+    
     for i, age in enumerate(range(current_age, life_expectancy + 1)):
         ages.append(age)
-        event_msg = ""
-        
-        # インフレ係数 (現在の価値を1とした場合の、その年の物価倍率)
         inflation_factor = (1 + inflation_rate) ** i
         
-        # --- 1. 収入 ---
+        # 1. 収支計算
         if age < retire_age:
-            income = current_annual_income
-            current_annual_income *= (1 + income_growth) # 給与上昇
+            income = yearly_in_work_base 
+            expense = yearly_out_work_base * inflation_factor
         else:
-            # 年金 (ここでは簡易的に固定として、インフレ負けするシナリオを描画)
-            income = monthly_pension * 12 * 10000 
-            if age == retire_age: event_msg += "🍵引退 "
-        
-        incomes.append(income / 10000)
-
-        # --- 2. 支出 (基本生活費はインフレする) ---
-        if age < retire_age:
-            base_expense = (monthly_expense_work * 12 + yearly_expense_special) * 10000
-        else:
-            base_expense = (monthly_expense_retire * 12) * 10000
-        
-        base_expense *= inflation_factor
-        
-        # --- 3. 住居費 ---
-        housing_cost = 0
-        if buy_house:
-            if age == current_age: event_msg += "🏠購入 "
-            # ローン返済 (額面はインフレしない)
-            if age < loan_end_age:
-                housing_cost += loan_payment_monthly * 12
-                if age == loan_end_age - 1: event_msg += "🎉完済 "
+            income = yearly_in_retire_base
+            expense = yearly_out_retire_base * inflation_factor
             
-            # 管理費・修繕費 (インフレする)
-            housing_cost += (monthly_maintenance * 12 * 10000) * inflation_factor
-        else:
-            # 家賃 (インフレする)
-            housing_cost += (current_rent * 12 * 10000) * inflation_factor
-
-        # --- 4. 車 (インフレする) ---
-        car_cost = 0
-        if buy_car and age <= car_end_age:
-            if (age - current_age) > 0 and (age - current_age) % car_interval == 0:
-                future_car_price = car_price * inflation_factor
-                car_cost = future_car_price * 10000
-                event_msg += "🚗買替 "
-            if age == car_end_age: event_msg += "🚏返納 "
-
-        total_expense = base_expense + housing_cost + car_cost
-        expenses.append(total_expense / 10000)
-        events.append(event_msg)
-
-        # --- 資産増減 ---
-        balance = income - total_expense
-        investment_profit = current_money * asset_yield if current_money > 0 else 0
-        current_money += (balance + investment_profit)
+        # 2. イベント支出
+        if event_cost > 0:
+            if age == event_age:
+                if use_loan:
+                    money -= down_payment * 10000
+                else:
+                    money -= (event_cost * 10000)
+            
+            if use_loan and age >= event_age and age < loan_end_age:
+                expense += loan_payment_yearly
+            
+        # 3. 資産増減
+        balance = income - expense
+        money += balance
+        assets.append(money / 10000)
         
-        assets_nominal.append(current_money / 10000)
-        
-        # 実質価値 (今の価値に引き直すといくらか)
-        assets_real.append((current_money / 10000) / inflation_factor)
-
-    return pd.DataFrame({
-        "年齢": ages,
-        "名目資産(額面)": assets_nominal,
-        "実質資産(購買力)": assets_real,
-        "収入": incomes,
-        "支出": expenses,
-        "イベント": events
-    })
+    return pd.DataFrame({"年齢": ages, "資産": assets})
 
 # ---------------------------------------------------------
-# メイン画面表示
+# メイン画面
 # ---------------------------------------------------------
 try:
-    df_result = run_simulation()
-    min_asset = df_result['名目資産(額面)'].min()
-    final_asset_nom = df_result.iloc[-1]['名目資産(額面)']
-    final_asset_real = df_result.iloc[-1]['実質資産(購買力)']
+    df = run_lite_simulation()
+    final_asset = df.iloc[-1]['資産']
+    min_asset = df['資産'].min()
 
-    # 判定
+    # グラフ設定（固定化）
+    fig = go.Figure()
+    color = "red" if min_asset < 0 else "green"
+
+    fig.add_trace(go.Scatter(x=df['年齢'], y=df['資産'], fill='tozeroy', line=dict(color=color), name="資産額"))
+
+    if event_cost > 0:
+        fig.add_vline(x=event_age, line_dash="dash", line_color="gray", annotation_text=event_name)
+
+    fig.add_hline(y=0, line_color="red")
+    
+    title_suffix = "(インフレ考慮あり)" if use_inflation else "(インフレ考慮なし)"
+    
+    fig.update_layout(
+        title=f"将来の資産推移 {title_suffix}", 
+        yaxis_title="資産 (万円)", 
+        height=400,
+        xaxis=dict(fixedrange=True),
+        yaxis=dict(fixedrange=True),
+        dragmode=False,
+    )
+
+    st.plotly_chart(
+        fig, 
+        use_container_width=True, 
+        config={'displayModeBar': False, 'staticPlot': False, 'scrollZoom': False}
+    )
+
+    # 診断メッセージ
     if min_asset < 0:
-        status = "🚨 破産リスクあり"
-        color = "red"
-        advice = "インフレにより将来の支出が膨らみ、資金ショートします。運用利回りを上げるか、支出の削減が必要です。"
-    elif final_asset_real < 0:
-        status = "⚠️ 実質価値マイナス"
-        color = "orange"
-        advice = "額面上は黒字ですが、インフレ負けしています。購買力が落ちており、生活水準を維持できない可能性があります。"
+        crash_age = df[df['資産'] < 0].iloc[0]['年齢']
+        st.error(f"⚠️ **{crash_age}歳** で資金が尽きる可能性があります。")
+        if use_inflation:
+            st.caption("インフレ（物価上昇）の影響で、支出が年々膨らむためです。")
     else:
-        status = "✅ 安全圏"
-        color = "green"
-        advice = f"インフレ率 {inflation_rate*100}% でも、実質価値ベースで資産を維持できます。"
+        st.success(f"今の計画なら、{life_expectancy}歳時点で **{int(final_asset):,}万円** 残る計算です。")
 
-    # ダッシュボード
-    col1, col2, col3 = st.columns(3)
-    col1.metric("最終資産 (額面)", f"{int(final_asset_nom):,} 万円")
-    col2.metric("最終資産 (実質価値)", f"{int(final_asset_real):,} 万円", 
-                delta=f"{int(final_asset_real - final_asset_nom):,} 万円(目減り)", delta_color="inverse")
-    col3.markdown(f"### 判定: :{color}[{status}]")
-    st.info(advice)
+except Exception:
+    st.error("入力データを確認してください。")
 
-    # タブ
-    tab1, tab2, tab3 = st.tabs(["📊 シミュレーション", "🛡️ 保障額チェック", "📋 詳細データ"])
+st.markdown("---")
 
-    with tab1:
-        st.subheader("資産推移グラフ (名目 vs 実質)")
-        st.caption("実線: 通帳の数字（名目） / 点線: 今の感覚での価値（実質）。点線が下がっていると『お金はあるけど貧しい』状態です。")
-        
-        fig = go.Figure()
-        # 名目資産
-        fig.add_trace(go.Scatter(
-            x=df_result['年齢'], y=df_result['名目資産(額面)'],
-            mode='lines', name='額面金額',
-            line=dict(color=color, width=3),
-            hovertemplate='%{y:,.0f}万円'
-        ))
-        # 実質資産
-        fig.add_trace(go.Scatter(
-            x=df_result['年齢'], y=df_result['実質資産(購買力)'],
-            mode='lines', name='実質価値(購買力)',
-            line=dict(color='gray', width=2, dash='dot'),
-            hovertemplate='%{y:,.0f}万円(現在価値)'
-        ))
-        
-        fig.add_hline(y=0, line_color="red", line_width=1)
-        st.plotly_chart(fig, use_container_width=True)
+# ---------------------------------------------------------
+# リンクボタン設定 (修正箇所)
+# ---------------------------------------------------------
+if use_inflation:
+    st.warning("📉 **インフレの威力はいかがでしたか？**")
+    st.markdown("""
+    年2%の物価上昇が続くと、資産は急速に目減りします。
+    **「じゃあ、資産運用でカバーするには何%必要？」** といった詳細な対策は、
+    完全版ツール（Excel/Python）でシミュレーションできます。
+    """)
+else:
+    st.info("💡 **ヒント：インフレの影響**")
+    st.markdown("""
+    左上の **「インフレ(年2%)を考慮する」** にチェックを入れると、より現実的な厳しいシミュレーションが見られます。
+    現在の日本経済では、これを無視するのは危険です。
+    """)
 
-    with tab2:
-        st.subheader("🛡️ インフレ考慮後の必要保障額")
-        st.markdown("万が一の際、残されたご家族がインフレ社会で生きていくために必要な金額を算出します。")
-        
-        current_housing_yearly = 0
-        if not buy_house:
-            rent_val = st.session_state.get('current_rent', 10) if 'current_rent' in locals() else 10
-            current_housing_yearly = rent_val * 12
-        else:
-            current_housing_yearly = monthly_maintenance * 12
-            
-        base_annual_expense = (monthly_expense_work * 12 + yearly_expense_special) + current_housing_yearly
+col1, col2 = st.columns(2)
 
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("#### 前提条件")
-            survivor_ratio = st.slider("遺族の生活費率 (%)", 50, 100, 70) / 100
-            years_needed = st.number_input("保障期間 (年)", 1, 30, 20)
-            
-            # インフレ調整: 将来必要になる金額の合計
-            total_needed_inflated = 0
-            for y in range(years_needed):
-                total_needed_inflated += (base_annual_expense * survivor_ratio) * ((1 + inflation_rate) ** y)
-                
-            pension_monthly_survivor = st.number_input("遺族年金見込み (月/万円)", 0, 30, 10)
-            current_insurance = st.number_input("既加入の死亡保障 (万円)", 0, 10000, 0, step=100)
-            
-            total_pension = pension_monthly_survivor * 12 * years_needed
-            total_prepared = current_asset + total_pension + current_insurance
-            shortfall = total_needed_inflated - total_prepared
+# 左：完全版コード (note)
+with col1:
+    st.markdown("**👇 ライフプラン・シミュレータ完全版")
+    st.caption("詳細設定・CSV保存可能なPythonコード")
+    st.link_button("👉 note記事へ移動", "https://note.com/gainos2015/n/n158186214bdf")
 
-        with c2:
-            st.markdown("#### 📊 診断結果")
-            st.write(f"現在の生活費基準: **{base_annual_expense * survivor_ratio:,.0f} 万円/年**")
-            st.write(f"インフレ考慮後の必要総額: **{total_needed_inflated:,.0f} 万円**")
-            st.caption(f"※インフレ率 {inflation_rate*100}% で計算。将来のパン1個の値段も上がっているため、多めの準備が必要です。")
-            
-            if shortfall > 0:
-                st.error(f"不足額: **{shortfall:,.0f} 万円**")
-                st.write("これが新たに必要な死亡保障額です。")
-            else:
-                st.success(f"十分な備えがあります (余剰: {abs(shortfall):,.0f} 万円)")
+# 右：Excel版・ショップ (BASE)
+with col2:
+    st.markdown("👇 Excel版シミュレータ")
+    st.caption("詳細なExcel版ライフプランも販売中。Excel家計簿も販売中。")
+    st.link_button("👉 公式ショップへ移動", "https://sou437572.owndshop.com/")
 
-    with tab3:
-        st.subheader("詳細データ")
-        format_dict = {"名目資産(額面)": "{:,.0f}", "実質資産(購買力)": "{:,.0f}", "収入": "{:,.0f}", "支出": "{:,.0f}"}
-        st.dataframe(df_result.style.format(format_dict), use_container_width=True)
-        
-        # CSVダウンロード (utf-8-sigで文字化け防止)
-        csv = df_result.to_csv(index=False).encode('utf-8-sig')
-        st.download_button("📥 CSVダウンロード", csv, "simulation_pro.csv", "text/csv")
-
-except Exception as e:
-    st.error("エラーが発生しました。入力値を確認してください。")
+st.caption("© 2026 GAINOS/KANGI ADVISERS Life Plan Simulator Lite")
